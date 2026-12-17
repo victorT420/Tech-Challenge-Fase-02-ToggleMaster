@@ -1,0 +1,143 @@
+name: togglemaster
+
+x-postgres: &postgres
+  image: postgres:16-alpine
+  healthcheck:
+    test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U toggle -d $$POSTGRES_DB"]
+    interval: 3s
+    timeout: 3s
+    retries: 20
+
+x-aws: &aws
+  AWS_REGION: us-east-1
+  AWS_ACCESS_KEY_ID: local
+  AWS_SECRET_ACCESS_KEY: local
+  AWS_ENDPOINT_URL_SQS: http://sqs:9324
+  AWS_SQS_URL: http://sqs:9324/000000000000/evaluations
+
+services:
+  postgres-auth:
+    <<: *postgres
+    environment:
+      POSTGRES_USER: toggle
+      POSTGRES_PASSWORD: local
+      POSTGRES_DB: auth
+    volumes:
+      - auth-data:/var/lib/postgresql/data
+      - ./auth-service-main/auth-service-main/db/init.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
+      - ./local/auth.sql:/docker-entrypoint-initdb.d/02-key.sql:ro
+
+  postgres-config:
+    <<: *postgres
+    environment:
+      POSTGRES_USER: toggle
+      POSTGRES_PASSWORD: local
+      POSTGRES_DB: flags
+    volumes:
+      - config-data:/var/lib/postgresql/data
+      - ./flag-service-main/flag-service-main/db/init.sql:/docker-entrypoint-initdb.d/01-flags.sql:ro
+      - ./local/targeting.sql:/docker-entrypoint-initdb.d/02-targeting.sql:ro
+      - ./targeting-service-main/targeting-service-main/db/init.sql:/targeting.sql:ro
+
+  redis:
+    image: redis:7-alpine
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      timeout: 3s
+      retries: 10
+
+  dynamodb:
+    image: amazon/dynamodb-local:latest
+    command: ["-jar", "DynamoDBLocal.jar", "-sharedDb", "-dbPath", "/home/dynamodblocal/data"]
+    user: "0:0"
+    volumes:
+      - dynamo-data:/home/dynamodblocal/data
+
+  sqs:
+    image: softwaremill/elasticmq-native:1.6.11
+
+  auth-service:
+    build: ./auth-service-main/auth-service-main/
+    ports: ["127.0.0.1:8001:8001"]
+    environment:
+      MASTER_KEY: ${MASTER_KEY:-admin-local}
+      DATABASE_URL: postgres://toggle:local@postgres-auth:5432/auth?sslmode=disable
+    depends_on:
+      postgres-auth: {condition: service_healthy}
+
+  flag-service:
+    build: ./flag-service-main/flag-service-main/
+    ports: ["127.0.0.1:8002:8002"]
+    environment:
+      DATABASE_URL: postgres://toggle:local@postgres-config:5432/flags
+      AUTH_SERVICE_URL: http://auth-service:8001
+    depends_on:
+      postgres-config: {condition: service_healthy}
+      auth-service: {condition: service_healthy}
+
+  targeting-service:
+    build: ./targeting-service-main/targeting-service-main/
+    ports: ["127.0.0.1:8003:8003"]
+    environment:
+      DATABASE_URL: postgres://toggle:local@postgres-config:5432/targeting
+      AUTH_SERVICE_URL: http://auth-service:8001
+    depends_on:
+      postgres-config: {condition: service_healthy}
+      auth-service: {condition: service_healthy}
+
+  evaluation-service:
+    build: ./evaluation-service-main/evaluation-service-main/
+    ports: ["127.0.0.1:8004:8004"]
+    environment:
+      <<: *aws
+      SERVICE_API_KEY: tm_key_local
+      REDIS_URL: redis://redis:6379
+      FLAG_SERVICE_URL: http://flag-service:8002
+      TARGETING_SERVICE_URL: http://targeting-service:8003
+    depends_on:
+      redis: {condition: service_healthy}
+      flag-service: {condition: service_healthy}
+      targeting-service: {condition: service_healthy}
+      analytics-service: {condition: service_healthy}
+
+  analytics-service:
+    build: ./analytics-service-main/analytics-service-main/
+    ports: ["127.0.0.1:8005:8005"]
+    environment:
+      <<: *aws
+      AWS_DYNAMODB_TABLE: ToggleMasterAnalytics
+      AWS_ENDPOINT_URL_DYNAMODB: http://dynamodb:8000
+    # Preparar os recursos dos emuladores antes de iniciar o worker original.
+    command:
+      - python
+      - -c
+      - |
+        import os
+        import boto3
+        env = os.environ
+        session = boto3.Session(region_name=env["AWS_REGION"])
+        sqs = session.client("sqs", endpoint_url=env["AWS_ENDPOINT_URL_SQS"])
+        db = session.client("dynamodb", endpoint_url=env["AWS_ENDPOINT_URL_DYNAMODB"])
+        sqs.create_queue(QueueName=env["AWS_SQS_URL"].rsplit("/", 1)[-1])
+        table = env["AWS_DYNAMODB_TABLE"]
+        try:
+            db.create_table(
+                TableName=table,
+                KeySchema=[{"AttributeName": "event_id", "KeyType": "HASH"}],
+                AttributeDefinitions=[{"AttributeName": "event_id", "AttributeType": "S"}],
+                BillingMode="PAY_PER_REQUEST",
+            )
+        except db.exceptions.ResourceInUseException:
+            pass
+        db.get_waiter("table_exists").wait(
+            TableName=table, WaiterConfig={"Delay": 1, "MaxAttempts": 15}
+        )
+        os.execlp("gunicorn", "gunicorn", "--bind", "0.0.0.0:8005", "--workers", "1", "app:app")
+    restart: on-failure:5
+    depends_on: [sqs, dynamodb]
+
+volumes:
+  auth-data:
+  config-data:
+  dynamo-data:

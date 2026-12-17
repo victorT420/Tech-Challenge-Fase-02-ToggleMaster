@@ -24,7 +24,7 @@ services:
       POSTGRES_DB: auth
     volumes:
       - auth-data:/var/lib/postgresql/data
-      - ./auth-service-main/auth-service-main/db/init.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
+      - ./auth-service/db/init.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
       - ./local/auth.sql:/docker-entrypoint-initdb.d/02-key.sql:ro
 
   postgres-config:
@@ -35,9 +35,9 @@ services:
       POSTGRES_DB: flags
     volumes:
       - config-data:/var/lib/postgresql/data
-      - ./flag-service-main/flag-service-main/db/init.sql:/docker-entrypoint-initdb.d/01-flags.sql:ro
+      - ./flag-service/db/init.sql:/docker-entrypoint-initdb.d/01-flags.sql:ro
       - ./local/targeting.sql:/docker-entrypoint-initdb.d/02-targeting.sql:ro
-      - ./targeting-service-main/targeting-service-main/db/init.sql:/targeting.sql:ro
+      - ./targeting-service/db/init.sql:/targeting.sql:ro
 
   redis:
     image: redis:7-alpine
@@ -58,7 +58,7 @@ services:
     image: softwaremill/elasticmq-native:1.6.11
 
   auth-service:
-    build: ./auth-service-main/auth-service-main/
+    build: ./auth-service/
     ports: ["127.0.0.1:8001:8001"]
     environment:
       MASTER_KEY: ${MASTER_KEY:-admin-local}
@@ -67,7 +67,7 @@ services:
       postgres-auth: {condition: service_healthy}
 
   flag-service:
-    build: ./flag-service-main/flag-service-main/
+    build: ./flag-service/
     ports: ["127.0.0.1:8002:8002"]
     environment:
       DATABASE_URL: postgres://toggle:local@postgres-config:5432/flags
@@ -77,7 +77,7 @@ services:
       auth-service: {condition: service_healthy}
 
   targeting-service:
-    build: ./targeting-service-main/targeting-service-main/
+    build: ./targeting-service/
     ports: ["127.0.0.1:8003:8003"]
     environment:
       DATABASE_URL: postgres://toggle:local@postgres-config:5432/targeting
@@ -87,7 +87,7 @@ services:
       auth-service: {condition: service_healthy}
 
   evaluation-service:
-    build: ./evaluation-service-main/evaluation-service-main/
+    build: ./evaluation-service/
     ports: ["127.0.0.1:8004:8004"]
     environment:
       <<: *aws
@@ -102,7 +102,7 @@ services:
       analytics-service: {condition: service_healthy}
 
   analytics-service:
-    build: ./analytics-service-main/analytics-service-main/
+    build: ./analytics-service/
     ports: ["127.0.0.1:8005:8005"]
     environment:
       <<: *aws

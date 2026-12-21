@@ -20,8 +20,14 @@ run "architecture" {
   }
 
   assert {
-    condition     = length(aws_ecr_repository.service) == 5 && length(aws_db_instance.postgres) == 3
-    error_message = "A infraestrutura deve possuir cinco repositórios ECR e três bancos PostgreSQL."
+    condition = toset(keys(output.ecr_repositories)) == toset(["auth", "flag", "targeting", "evaluation", "analytics"]) && alltrue([
+      for key, repo in data.aws_ecr_repository.service : repo.name == "${key}-service"
+    ])
+    error_message = "O ECR deve usar os cinco nomes publicados pelo script PowerShell, sem prefixo."
+  }
+  assert {
+    condition     = length(aws_db_instance.postgres) == 3
+    error_message = "A infraestrutura deve possuir três bancos PostgreSQL."
   }
   assert {
     condition     = aws_dynamodb_table.analytics.hash_key == "event_id" && aws_dynamodb_table.analytics.billing_mode == "PAY_PER_REQUEST"

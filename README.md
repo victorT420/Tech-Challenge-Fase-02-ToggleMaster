@@ -47,7 +47,7 @@ Para encerrar preservando os dados do PostgreSQL e do DynamoDB, execute `docker 
 
 ## AWS e Kubernetes
 
-Para provisionar EKS, ECR, RDS, ElastiCache, DynamoDB, SQS e instalar as aplicações com KEDA, consulte [infra/README.md](infra/README.md).
+Para provisionar EKS, RDS, ElastiCache, DynamoDB, SQS e instalar as aplicações com KEDA, consulte [infra/README.md](infra/README.md).
 
 ## Publicar as cinco imagens no Amazon ECR pelo AWS Academy
 
@@ -73,6 +73,6 @@ Use `-SkipBuild` apenas se as imagens locais `togglemaster-<serviço>:latest` j�
 
 ### Conferir a publicação
 
-Após cada envio, o script consulta a tag no ECR e imprime a URI da imagem e o digest `sha256`. Ao final, confira se há uma confirmação para cada serviço. Use a URI completa no campo `image` do respectivo Deployment do Kubernetes.
+Após cada envio, o script consulta a tag no ECR e imprime a URI da imagem e o digest `sha256`. Ao final, confira se há uma confirmação para cada serviço. O Terraform consulta esses repositórios na mesma conta e região. O Helm combina as URLs com a tag definida em `image_tag` em `infra/platform/terraform.tfvars`. Atualize essa variável ao trocar de versão.
 
 Para verificar a publicação já realizada sem executar outro envio, abra os [repositórios privados do ECR em us-east-1](https://us-east-1.console.aws.amazon.com/ecr/private-registry/repositories?region=us-east-1) e procure a tag `20261221-171116` em `auth-service`, `flag-service`, `targeting-service`, `evaluation-service` e `analytics-service`.

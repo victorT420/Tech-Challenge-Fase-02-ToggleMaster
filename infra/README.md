@@ -2,7 +2,7 @@
 
 Esta configuração é uma demonstração de infraestrutura, **não um ambiente pronto para produção**. O apply cria recursos cobrados continuamente: EKS, EC2, três instâncias RDS, ElastiCache, NLB, armazenamento e outros serviços. Consulte os preços e as cotas da região antes de executar. Nenhum recurso é criado por apenas ler este documento.
 
-O diretório `aws` cria uma VPC, EKS com dois nós públicos, dados em sub-redes privadas, cinco repositórios ECR, três bancos PostgreSQL independentes, Redis, a tabela `ToggleMasterAnalytics` (chave `event_id`) e uma fila SQS Standard. O diretório `platform` instala Metrics Server, Envoy Gateway, Gateway API, KEDA e as aplicações no namespace `togglemaster`. O controlador Envoy Gateway cria o Service do proxy; em resposta, o controlador AWS do EKS provisiona o NLB. O proxy não precisa de permissões AWS. Evaluation, analytics e o operador KEDA usam IRSA com permissões específicas; não há chaves AWS estáticas nos pods.
+O diretório `aws` cria uma VPC, EKS com dois nós públicos, dados em sub-redes privadas, três bancos PostgreSQL independentes, Redis, a tabela `ToggleMasterAnalytics` (chave `event_id`) e uma fila SQS Standard. O diretório `platform` instala Metrics Server, Envoy Gateway, Gateway API, KEDA e as aplicações no namespace `togglemaster`. O controlador Envoy Gateway cria o Service do proxy; em resposta, o controlador AWS do EKS provisiona o NLB. O proxy não precisa de permissões AWS. Evaluation, analytics e o operador KEDA usam IRSA com permissões específicas; não há chaves AWS estáticas nos pods.
 
 A criação do NLB usa o controlador AWS legado do EKS, que a AWS recomenda substituir pelo AWS Load Balancer Controller. A versão fixada do Envoy Gateway inclui os CRDs da Gateway API; antes de instalá-la em um cluster existente, verifique a [compatibilidade com a versão Kubernetes e os CRDs já instalados](https://gateway.envoyproxy.io/news/releases/matrix/).
 
@@ -14,7 +14,19 @@ O state local contém senhas e outros dados sensíveis em texto claro, inclusive
 
 O NLB aceita HTTP sem TLS e os CIDRs limitam a origem. Não envie chaves reais pela internet: configure TLS e um domínio antes de usar externamente, ou utilize uma rede confiável e túnel seguro. O Redis desta demonstração também não usa TLS/autenticação; os dados trafegam na VPC privada. RDS usa TLS (`sslmode=require`), mas não verifica a identidade do servidor; para produção configure `verify-full` e o certificado CA da AWS. Os bancos são single-AZ e `terraform destroy` os remove sem snapshot final; providencie backups e proteção contra exclusão para dados importantes.
 
-## 1. Criar os recursos AWS
+## 1. Conferir as imagens no ECR
+
+O Terraform consulta os cinco repositórios existentes na conta e região configuradas. Verifique se a tag `20261221-171116` está disponível em `auth-service`, `flag-service`, `targeting-service`, `evaluation-service` e `analytics-service`. Se as imagens já estiverem lá, pule a publicação. Uma publicação feita no AWS Academy não aparece automaticamente em uma conta pessoal.
+
+Para publicar uma nova versão, siga as [instruções do PowerShell](../README.md) e execute na raiz do projeto com as credenciais da conta de destino.
+
+```powershell
+.\local\publish-ecr.ps1 -Region us-east-1
+```
+
+O script cria os repositórios ausentes e imprime a tag usada. Para implantar outra versão, defina `image_tag` em `infra/platform/terraform.tfvars` com a tag comum aos cinco serviços. O Terraform consulta os nomes dos repositórios, sem verificar a existência da tag.
+
+## 2. Criar os recursos AWS
 
 No Bash, a partir da raiz do projeto, edite `infra/aws/terraform.tfvars` e substitua o CIDR de exemplo pelo seu IP público autorizado. O arquivo não deve conter senhas. Há um modelo versionável em `infra/aws/terraform.tfvars.example` caso precise recriá-lo. Os arquivos `.tfvars` locais são ignorados pelo Git.
 
@@ -35,16 +47,6 @@ terraform -chdir=infra/aws output
 ```
 
 As URLs completas dos bancos são sensíveis e são utilizadas automaticamente pela segunda etapa. A tabela DynamoDB tem nome fixo; se já existir na região/conta, importe-a ou escolha outro ambiente antes do apply.
-
-## 2. Publicar as cinco imagens
-
-Com o daemon Docker ativo e as credenciais AWS disponíveis:
-
-```bash
-bash infra/publish-images.sh
-```
-
-O script autentica no ECR, constrói imagens Linux amd64 e publica a tag `latest`. Para outra tag, execute `IMAGE_TAG=v1 bash infra/publish-images.sh` e ajuste `image_tag` em `infra/platform/terraform.tfvars` na próxima etapa. Repita a publicação após alterar o código; tags imutáveis por versão são recomendadas. Nenhuma imagem é construída pelo Terraform.
 
 ## 3. Instalar componentes e aplicações
 
@@ -86,4 +88,4 @@ Remova primeiro o Helm e o NLB, depois a infraestrutura:
 terraform -chdir=infra/platform destroy
 ```
 
-Confirme com `kubectl` que o Service gerenciado foi removido e, no console AWS, que o NLB foi removido antes de executar `terraform -chdir=infra/aws destroy`. CRDs instalados pelo Helm podem permanecer no cluster. A operação apaga os dados dos bancos, cache, fila e tabela. Os repositórios ECR não são esvaziados automaticamente; se o destroy falhar por conterem imagens, remova-as conscientemente no ECR e execute o destroy novamente. Confirme no console que os demais recursos foram removidos para evitar cobranças.
+Confirme com `kubectl` que o Service gerenciado foi removido e, no console AWS, que o NLB foi removido antes de executar `terraform -chdir=infra/aws destroy`. CRDs instalados pelo Helm podem permanecer no cluster. A operação apaga os dados dos bancos, cache, fila e tabela. Os repositórios consultados e suas imagens ficam fora do ciclo de vida do Terraform. Confirme no console que os demais recursos foram removidos para evitar cobranças.

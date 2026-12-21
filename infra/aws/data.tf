@@ -7,13 +7,10 @@ locals {
   services = toset(["auth", "flag", "targeting", "evaluation", "analytics"])
 }
 
-resource "aws_ecr_repository" "service" {
-  for_each             = local.services
-  name                 = "${var.name}/${each.key}-service"
-  image_tag_mutability = "MUTABLE"
-  image_scanning_configuration {
-    scan_on_push = true
-  }
+# Os repositórios são criados por local/publish-ecr.ps1.
+data "aws_ecr_repository" "service" {
+  for_each = local.services
+  name     = "${each.key}-service"
 }
 
 resource "aws_db_subnet_group" "main" {

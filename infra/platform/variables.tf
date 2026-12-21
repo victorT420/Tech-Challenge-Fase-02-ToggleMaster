@@ -13,8 +13,13 @@ variable "ingress_cidrs" {
 }
 
 variable "image_tag" {
-  type    = string
-  default = "latest"
+  description = "Tag comum às cinco imagens publicadas por local/publish-ecr.ps1."
+  type        = string
+  default     = "20261221-171116"
+  validation {
+    condition     = can(regex("^[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,127}$", var.image_tag))
+    error_message = "Informe uma tag Docker válida de até 128 caracteres."
+  }
 }
 
 variable "master_key" {

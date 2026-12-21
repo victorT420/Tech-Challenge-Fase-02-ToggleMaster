@@ -1,0 +1,5 @@
+apiVersion: v2
+name: togglemaster
+description: ToggleMaster workloads and autoscaling
+version: 0.1.0
+type: application

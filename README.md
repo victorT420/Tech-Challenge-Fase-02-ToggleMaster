@@ -48,3 +48,31 @@ Para encerrar preservando os dados do PostgreSQL e do DynamoDB, execute `docker 
 ## AWS e Kubernetes
 
 Para provisionar EKS, ECR, RDS, ElastiCache, DynamoDB, SQS e instalar as aplicações com KEDA, consulte [infra/README.md](infra/README.md).
+
+## Publicar as cinco imagens no Amazon ECR pelo AWS Academy
+
+O [script de publicação](local/publish-ecr.ps1) usa a AWS CLI em um contêiner e monta o arquivo de credenciais somente para leitura. Ele identifica a conta ativa, compila os cinco serviços com Docker Compose, autentica o Docker no ECR e cria os repositórios privados que faltarem. Por padrão, publica em `us-east-1` com a mesma tag de data e hora (`yyyyMMdd-HHmmss`) para todos os serviços.
+
+### Preparar e publicar
+
+Com o laboratório ativo, salve o perfil `[default]` de **AWS Details → AWS CLI** em `%USERPROFILE%\.aws\credentials`, incluindo o token de sessão. Mantenha o arquivo fora do repositório. Renove as credenciais quando a sessão expirar.
+
+Com o Docker Desktop ativo, execute na raiz do projeto em PowerShell
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\local\publish-ecr.ps1
+```
+
+Se o Windows salvou o arquivo como `credentials.txt`, use este comando no lugar do anterior
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\local\publish-ecr.ps1 -CredentialsFile "$HOME\.aws\credentials.txt"
+```
+
+Use `-SkipBuild` apenas se as imagens locais `togglemaster-<serviço>:latest` já estiverem atualizadas. Para escolher outra região ou tag, passe `-Region` ou `-Tag`. Reutilizar uma tag pode substituir a referência anterior em repositórios com tags mutáveis.
+
+### Conferir a publicação
+
+Após cada envio, o script consulta a tag no ECR e imprime a URI da imagem e o digest `sha256`. Ao final, confira se há uma confirmação para cada serviço. Use a URI completa no campo `image` do respectivo Deployment do Kubernetes.
+
+Para verificar a publicação já realizada sem executar outro envio, abra os [repositórios privados do ECR em us-east-1](https://us-east-1.console.aws.amazon.com/ecr/private-registry/repositories?region=us-east-1) e procure a tag `20261221-171116` em `auth-service`, `flag-service`, `targeting-service`, `evaluation-service` e `analytics-service`.

@@ -1,0 +1,103 @@
+{{- $root := . }}
+{{- $services := list
+  (dict "name" "auth" "port" 8001 "table" "api_keys")
+  (dict "name" "flag" "port" 8002 "table" "flags")
+  (dict "name" "targeting" "port" 8003 "table" "targeting_rules")
+  (dict "name" "evaluation" "port" 8004)
+  (dict "name" "analytics" "port" 8005)
+}}
+{{- range $svc := $services }}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $svc.name }}-service
+  {{- if hasKey $root.Values.roles $svc.name }}
+  annotations:
+    eks.amazonaws.com/role-arn: {{ index $root.Values.roles $svc.name | quote }}
+  {{- end }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $svc.name }}-service
+spec:
+  {{- if not (has $svc.name (list "evaluation" "analytics")) }}
+  replicas: 1
+  {{- end }}
+  selector:
+    matchLabels: {app: {{ $svc.name }}-service}
+  template:
+    metadata:
+      labels: {app: {{ $svc.name }}-service}
+      annotations:
+        checksum/config: {{ sha256sum (toJson (list $root.Values.secrets $root.Values.queueUrl $root.Values.redisUrl)) | quote }}
+    spec:
+      serviceAccountName: {{ $svc.name }}-service
+      {{- if $svc.table }}
+      initContainers:
+        - name: wait-for-schema
+          image: postgres:16-alpine
+          command: ["/bin/sh", "-ec"]
+          args:
+            - 'until [ "$(psql "$DATABASE_URL" -Atqc "SELECT to_regclass(''public.{{ $svc.table }}'') IS NOT NULL")" = "t" ]; do echo "Waiting for {{ $svc.table }} schema"; sleep 5; done'
+          env:
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: togglemaster-secrets
+                  key: {{ printf "%sDatabaseUrl" $svc.name }}
+          resources:
+            requests: {cpu: 25m, memory: 32Mi}
+            limits: {cpu: 250m, memory: 128Mi}
+      {{- end }}
+      containers:
+        - name: {{ $svc.name }}
+          image: {{ printf "%s:%s" (index $root.Values.images $svc.name) $root.Values.imageTag | quote }}
+          imagePullPolicy: Always
+          ports:
+            - containerPort: {{ $svc.port }}
+          envFrom:
+            - configMapRef:
+                name: togglemaster-config
+          env:
+            {{- if $svc.table }}
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: togglemaster-secrets
+                  key: {{ printf "%sDatabaseUrl" $svc.name }}
+            {{- end }}
+            {{- if eq $svc.name "auth" }}
+            - name: MASTER_KEY
+              valueFrom:
+                secretKeyRef: {name: togglemaster-secrets, key: masterKey}
+            {{- end }}
+            {{- if eq $svc.name "evaluation" }}
+            - name: SERVICE_API_KEY
+              valueFrom:
+                secretKeyRef: {name: togglemaster-secrets, key: serviceKey}
+            {{- end }}
+          readinessProbe:
+            httpGet: {path: /health, port: {{ $svc.port }}}
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: {path: /health, port: {{ $svc.port }}}
+            initialDelaySeconds: 20
+            periodSeconds: 20
+          resources:
+            requests: {cpu: 100m, memory: 128Mi}
+            limits: {cpu: 500m, memory: 512Mi}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $svc.name }}-service
+spec:
+  type: ClusterIP
+  selector: {app: {{ $svc.name }}-service}
+  ports:
+    - port: {{ $svc.port }}
+      targetPort: {{ $svc.port }}
+{{- end }}

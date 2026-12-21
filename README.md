@@ -44,3 +44,7 @@ docker compose logs --tail 30 evaluation-service analytics-service
 ```
 
 Para encerrar preservando os dados do PostgreSQL e do DynamoDB, execute `docker compose down`. A fila local é temporária.
+
+## AWS e Kubernetes
+
+Para provisionar EKS, ECR, RDS, ElastiCache, DynamoDB, SQS e instalar as aplicações com KEDA, consulte [infra/README.md](infra/README.md).

@@ -1,0 +1,41 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: togglemaster-config
+data:
+  AWS_REGION: {{ .Values.region | quote }}
+  AWS_SQS_URL: {{ .Values.queueUrl | quote }}
+  AWS_DYNAMODB_TABLE: {{ .Values.tableName | quote }}
+  REDIS_URL: {{ .Values.redisUrl | quote }}
+  AUTH_SERVICE_URL: "http://auth-service:8001"
+  FLAG_SERVICE_URL: "http://flag-service:8002"
+  TARGETING_SERVICE_URL: "http://targeting-service:8003"
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: togglemaster-secrets
+type: Opaque
+data:
+  authDatabaseUrl: {{ .Values.secrets.databaseUrls.auth | b64enc | quote }}
+  flagDatabaseUrl: {{ .Values.secrets.databaseUrls.flag | b64enc | quote }}
+  targetingDatabaseUrl: {{ .Values.secrets.databaseUrls.targeting | b64enc | quote }}
+  masterKey: {{ .Values.secrets.masterKey | b64enc | quote }}
+  serviceKey: {{ .Values.secrets.serviceKey | b64enc | quote }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: togglemaster-schemas
+data:
+  auth.sql: |
+{{ .Values.schemas.auth | indent 4 }}
+  flag.sql: |
+{{ .Values.schemas.flag | indent 4 }}
+  targeting.sql: |
+{{ .Values.schemas.targeting | indent 4 }}
+  auth-key.sql: |
+    \getenv service_api_key SERVICE_API_KEY
+    INSERT INTO api_keys (name, key_hash)
+    VALUES ('evaluation-service', encode(sha256(convert_to(:'service_api_key', 'UTF8')), 'hex'))
+    ON CONFLICT (key_hash) DO UPDATE SET is_active = true;

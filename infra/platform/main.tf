@@ -39,13 +39,19 @@ resource "helm_release" "metrics_server" {
   namespace  = "kube-system"
 }
 
-resource "helm_release" "gateway" {
-  name             = "envoy-gateway"
-  repository       = "oci://docker.io/envoyproxy"
-  chart            = "gateway-helm"
-  version          = "v1.10.1"
-  namespace        = "envoy-gateway-system"
+resource "helm_release" "nginx" {
+  name             = "nginx-ingress"
+  repository       = "https://helm.nginx.com/stable"
+  chart            = "nginx-ingress"
+  version          = "2.9.2"
+  namespace        = "nginx-ingress"
   create_namespace = true
+  skip_crds        = true
+  timeout          = 900
+  values = [
+    file("${path.module}/nginx-values.yaml"),
+    yamlencode({ controller = { service = { loadBalancerSourceRanges = var.ingress_cidrs } } })
+  ]
 }
 
 resource "helm_release" "keda" {
@@ -69,14 +75,13 @@ resource "helm_release" "application" {
   create_namespace = true
   timeout          = 900
   values = [yamlencode({
-    region              = local.aws.region
-    queueUrl            = local.aws.sqs_url
-    tableName           = local.aws.dynamodb_table
-    redisUrl            = "redis://${local.aws.redis_endpoint}:6379"
-    imageTag            = var.image_tag
-    images              = local.aws.ecr_repositories
-    roles               = local.aws.irsa_roles
-    gatewaySourceRanges = var.ingress_cidrs
+    region    = local.aws.region
+    queueUrl  = local.aws.sqs_url
+    tableName = local.aws.dynamodb_table
+    redisUrl  = "redis://${local.aws.redis_endpoint}:6379"
+    imageTag  = var.image_tag
+    images    = local.aws.ecr_repositories
+    roles     = local.aws.irsa_roles
     secrets = {
       databaseUrls = local.aws.database_urls
       masterKey    = var.master_key
@@ -88,5 +93,5 @@ resource "helm_release" "application" {
       targeting = file("${path.module}/../../targeting-service/db/init.sql")
     }
   })]
-  depends_on = [helm_release.keda, helm_release.metrics_server, helm_release.gateway]
+  depends_on = [helm_release.keda, helm_release.metrics_server, helm_release.nginx]
 }

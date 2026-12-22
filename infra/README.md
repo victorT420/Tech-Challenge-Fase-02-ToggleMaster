@@ -2,9 +2,9 @@
 
 Esta configuração é uma demonstração de infraestrutura, **não um ambiente pronto para produção**. O apply cria recursos cobrados continuamente: EKS, EC2, três instâncias RDS, ElastiCache, NLB, armazenamento e outros serviços. Consulte os preços e as cotas da região antes de executar. Nenhum recurso é criado por apenas ler este documento.
 
-O diretório `aws` cria uma VPC, EKS com dois nós públicos, dados em sub-redes privadas, três bancos PostgreSQL independentes, Redis, a tabela `ToggleMasterAnalytics` (chave `event_id`) e uma fila SQS Standard. O diretório `platform` instala Metrics Server, Envoy Gateway, Gateway API, KEDA e as aplicações no namespace `togglemaster`. O controlador Envoy Gateway cria o Service do proxy; em resposta, o controlador AWS do EKS provisiona o NLB. O proxy não precisa de permissões AWS. Evaluation, analytics e o operador KEDA usam IRSA com permissões específicas; não há chaves AWS estáticas nos pods.
+O diretório `aws` cria uma VPC, EKS com dois nós públicos, dados em sub-redes privadas, três bancos PostgreSQL independentes, Redis, a tabela `ToggleMasterAnalytics` (chave `event_id`) e uma fila SQS Standard. O diretório `platform` instala Metrics Server, NGINX Ingress Controller da F5 (NGINX Open Source), KEDA e as aplicações no namespace `togglemaster`. O chart do NGINX cria um Service do tipo LoadBalancer no namespace `nginx-ingress`. O controlador AWS do EKS provisiona o NLB com as origens permitidas em `ingress_cidrs`. O proxy não precisa de permissões AWS. Evaluation, analytics e o operador KEDA usam IRSA com permissões específicas; não há chaves AWS estáticas nos pods.
 
-A criação do NLB usa o controlador AWS legado do EKS, que a AWS recomenda substituir pelo AWS Load Balancer Controller. A versão fixada do Envoy Gateway inclui os CRDs da Gateway API; antes de instalá-la em um cluster existente, verifique a [compatibilidade com a versão Kubernetes e os CRDs já instalados](https://gateway.envoyproxy.io/news/releases/matrix/).
+A criação do NLB usa o controlador AWS legado do EKS, que a AWS recomenda substituir pelo AWS Load Balancer Controller. O chart oficial `nginx-ingress` 2.9.2 usa a classe `nginx` e aceita regras sem host para permitir acesso pelo endereço do NLB. Verifique se a classe já existe antes da instalação com `kubectl get ingressclass`.
 
 ## Pré-requisitos e segurança
 
@@ -66,17 +66,19 @@ terraform -chdir=infra/platform apply
 Use chaves aleatórias distintas. O state da primeira etapa precisa estar em `infra/aws/terraform.tfstate`; para outro caminho, defina `TF_VAR_aws_state_path` com o caminho absoluto. Jobs executam os scripts SQL e registram a chave interna do evaluation no auth. Os pods de banco aguardam o esquema; erros nos Jobs podem ser vistos com `kubectl -n togglemaster get jobs` e `kubectl -n togglemaster logs job/NOME`. A troca da chave interna cria uma nova entrada no banco; revogue a chave anterior no banco de autenticação quando fizer a rotação.
 
 ```bash
-kubectl -n togglemaster get deployments,pods,jobs,services,gateway,httproute,hpa,scaledobjects
+kubectl -n togglemaster get deployments,pods,jobs,services,ingress,hpa,scaledobjects
 kubectl -n keda logs deploy/keda-operator
-kubectl -n togglemaster get gateway togglemaster -o jsonpath='{.status.addresses[0].value}{"\n"}'
-kubectl -n envoy-gateway-system get svc -l gateway.envoyproxy.io/owning-gateway-namespace=togglemaster,gateway.envoyproxy.io/owning-gateway-name=togglemaster
+kubectl -n togglemaster describe ingress togglemaster
+kubectl -n nginx-ingress get svc nginx-ingress-controller
+NLB=$(kubectl -n nginx-ingress get svc nginx-ingress-controller -o jsonpath='{.status.loadBalancer.ingress[0].hostname}')
+curl -fsS "http://$NLB/auth/health"
 ```
 
-O hostname do NLB aparece no Gateway após o provisionamento. Confira também as condições `Accepted`, `Programmed` e `ResolvedRefs` com `kubectl -n togglemaster describe gateway togglemaster` e `kubectl -n togglemaster describe httproute togglemaster`. Os caminhos são `/auth/validate`, `/auth/admin/keys`, `/flags`, `/rules` e `/evaluate`. O HTTPRoute remove `/auth` antes de enviar ao auth-service. O analytics só expõe `/health` internamente.
+Aguarde o hostname do NLB e a propagação do DNS antes do teste. De um IP autorizado, a resposta esperada é `{"status":"ok"}`. O Ingress remove o prefixo `/auth/` ao encaminhar para o auth-service, inclusive em `/auth/validate` e `/auth/admin/keys`. Os caminhos `/flags`, `/rules` e `/evaluate` chegam intactos aos respectivos serviços. O analytics permanece interno.
 
-Se estiver migrando uma instalação anterior com ingress-nginx, o `terraform apply` substituirá o controlador e seu NLB por novos recursos. Pode haver indisponibilidade, o hostname mudará e haverá cobrança temporária por ambos os NLBs; atualize o DNS e confirme que o NLB antigo foi removido.
+**Migração de Envoy Gateway** — Planeje uma janela de manutenção. O novo NLB terá outro hostname e pode haver cobrança pelos dois durante a transição. Antes do apply, registre o NLB antigo. Se o ambiente já usa Envoy, remova o Gateway com `kubectl -n togglemaster delete gateway.gateway.networking.k8s.io togglemaster` enquanto o controlador antigo ainda está ativo para que ele consiga liberar o Service. Essa ação interrompe o acesso externo. Confira a remoção do NLB antigo na AWS e atualize o DNS após validar o novo endereço.
 
-Para validar as rotas offline, instale o `egctl` na versão v1.10.1 e execute `bash infra/platform/tests/gateway.sh`. O teste usa Helm e `jq`, sem acessar o cluster.
+Para testar sem cluster, use Helm 3, Bash e [yq v4](https://github.com/mikefarah/yq) e execute `bash infra/platform/tests/ingress.sh`. O teste baixa o chart oficial do NGINX. Para executar offline, defina `NGINX_CHART` com o caminho do arquivo `nginx-ingress-2.9.2.tgz` local.
 
 O HPA do evaluation usa CPU média de 70%, de 1 a 5 réplicas. O KEDA consulta mensagens visíveis e em processamento no SQS a cada 30 segundos, com alvo de 10 mensagens por réplica, escalando o analytics de 0 a 5 e aguardando 300 segundos sem atividade antes de chegar a zero. O número efetivo de pods depende da capacidade dos nós; o node group não instala Cluster Autoscaler. A fila Standard é *at-least-once*: falhas e encerramento de pods podem gerar duplicatas, pois o código atual gera um novo `event_id` para cada processamento. As sondas `/health` verificam apenas o processo HTTP, não a saúde do worker.
 

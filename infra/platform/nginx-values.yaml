@@ -1,0 +1,12 @@
+controller:
+  ingressClass:
+    name: nginx
+  enableCustomResources: false
+  allowEmptyIngressHost: true
+  service:
+    type: LoadBalancer
+    externalTrafficPolicy: Cluster
+    annotations:
+      service.beta.kubernetes.io/aws-load-balancer-type: nlb
+    httpsPort:
+      enable: false
